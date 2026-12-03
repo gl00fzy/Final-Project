@@ -150,6 +150,7 @@ if ($scan_mode === 'key') {
         $updateStmt->execute([$final_key_json, $exam_id]);
 
         // Auto-Regrade all existing scores
+        ensure_decimal_score_column($pdo);
         $scoreStmt = $pdo->prepare("SELECT score_id, raw_answers, exam_set FROM student_scores WHERE exam_id = ? AND raw_answers IS NOT NULL");
         $scoreStmt->execute([$exam_id]);
         $all_scores = $scoreStmt->fetchAll();
@@ -218,6 +219,7 @@ $scanned_by = $_SESSION['user_id'];
 $raw_json   = json_encode($raw_answers);
 
 try {
+    ensure_decimal_score_column($pdo);
     $stmt = $pdo->prepare("SELECT score_id, image_path FROM student_scores WHERE exam_id = ? AND student_id = ?");
     $stmt->execute([$exam_id, $student_id]);
     $existing = $stmt->fetch(PDO::FETCH_ASSOC);

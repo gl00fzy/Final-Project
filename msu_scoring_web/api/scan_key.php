@@ -80,6 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Auto-Regrade Phase 3 Integration
         require_once 'grading_engine.php';
+        ensure_decimal_score_column($pdo);
         
         $scoreStmt = $pdo->prepare("SELECT score_id, raw_answers, exam_set FROM student_scores WHERE exam_id = ? AND raw_answers IS NOT NULL");
         $scoreStmt->execute([$exam_id]);

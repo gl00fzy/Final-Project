@@ -2,6 +2,7 @@
 session_start();
 header('Content-Type: application/json');
 require_once '../config/database.php';
+require_once 'grading_engine.php';
 
 if (!isset($_SESSION['user_id'])) {
     echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
@@ -19,7 +20,7 @@ try {
     // --- Exam details & answer key (verify access) ---
     $user_id = $_SESSION['user_id'];
     $stmt = $pdo->prepare("
-        SELECT exam_title, question_count, answer_key FROM exams 
+        SELECT exam_title, exam_code, question_count, answer_key FROM exams 
         WHERE exam_id = ? AND (
             owner_id = ? 
             OR EXISTS (SELECT 1 FROM exam_shares WHERE exam_id = ? AND shared_to_user_id = ?)
@@ -42,6 +43,10 @@ try {
     );
     $stmt->execute([$exam_id]);
     $scores = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($scores as &$scRow) {
+        $scRow['score'] = (float)$scRow['score'];
+    }
+    unset($scRow);
 
     $total_students = count($scores);
 
@@ -50,6 +55,7 @@ try {
             'status' => 'success',
             'data'   => [
                 'exam_title'    => $exam['exam_title'],
+                'exam_code'     => $exam['exam_code'] ?? '',
                 'summary'       => ['avg' => 0, 'max' => 0, 'min' => 0, 'std_dev' => 0, 'total' => 0],
                 'histogram'     => ['labels' => [], 'data' => []],
                 'item_analysis' => [],
@@ -117,13 +123,7 @@ try {
             $ans_raw  = $raw[$q] ?? $raw[$q_str] ?? null;
 
             // Normalise answer to array
-            if (is_array($ans_raw)) {
-                $chosen = $ans_raw;
-            } elseif (is_string($ans_raw) && $ans_raw !== '') {
-                $chosen = [$ans_raw];
-            } else {
-                $chosen = [];
-            }
+            $chosen = normalize_choice_array($ans_raw);
 
             $item_data[$q]['total']++;
 
@@ -137,18 +137,21 @@ try {
                 }
             }
 
-            // Determine correctness
+            // Determine correctness (aligned with grading_engine.php)
             $key_data = $set_key[$q_str] ?? null;
             if ($key_data !== null) {
                 $is_correct = false;
                 if (is_string($key_data)) {
-                    $is_correct = in_array($key_data, $chosen);
+                    $correct_answers = normalize_choice_array($key_data);
+                    $is_correct = (count($chosen) === 1 && in_array($chosen[0], $correct_answers, true));
                 } elseif (is_array($key_data)) {
                     if (!empty($key_data['ignore'])) {
                         $item_data[$q]['correct']++;
                         continue; // free point for all students
                     }
-                    $correct_answers = $key_data['answers'] ?? [];
+                    $correct_answers = isset($key_data[0]) && !isset($key_data['answers'])
+                        ? normalize_choice_array($key_data)
+                        : normalize_choice_array($key_data['answers'] ?? []);
                     $logic           = strtoupper($key_data['logic'] ?? 'OR');
 
                     if ($logic === 'AND') {
@@ -156,7 +159,8 @@ try {
                         sort($sc); sort($ca);
                         $is_correct = ($sc === $ca) && count($ca) > 0;
                     } else {
-                        $is_correct = count(array_intersect($chosen, $correct_answers)) > 0;
+                        $intersection = array_intersect($chosen, $correct_answers);
+                        $is_correct = count($intersection) > 0 && count($chosen) <= count($correct_answers);
                     }
                 }
                 if ($is_correct) {
@@ -193,13 +197,19 @@ try {
         $ref_set_key = isset($all_keys['A']) ? ($all_keys['A'] ?? []) : $all_keys;
         $key_data    = $ref_set_key[(string)$q] ?? null;
         $correct_ans_label = null;
+        $correct_options   = [];
         if (is_string($key_data)) {
-            $correct_ans_label = $key_data;
+            $correct_options   = normalize_choice_array($key_data);
+            $correct_ans_label = implode('+', $correct_options);
         } elseif (is_array($key_data)) {
             if (!empty($key_data['ignore'])) {
                 $correct_ans_label = 'ฟรีคะแนน (Bonus)';
             } elseif (!empty($key_data['answers'])) {
-                $correct_ans_label = implode('+', $key_data['answers']);
+                $correct_options   = normalize_choice_array($key_data['answers']);
+                $correct_ans_label = implode('+', $correct_options);
+            } elseif (isset($key_data[0])) {
+                $correct_options   = normalize_choice_array($key_data);
+                $correct_ans_label = implode('+', $correct_options);
             }
         }
 
@@ -218,6 +228,7 @@ try {
         $formatted_analysis[] = [
             'question'          => $q,
             'correct_ans'       => $correct_ans_label,
+            'correct_options'   => $correct_options,
             'correct_count'     => $d['correct'],
             'correct_pct'       => $correct_pct,
             'p_value'           => $p_value,
@@ -235,6 +246,7 @@ try {
         'status' => 'success',
         'data'   => [
             'exam_title'    => $exam['exam_title'],
+            'exam_code'     => $exam['exam_code'] ?? '',
             'summary'       => [
                 'avg'     => round($avg, 2),
                 'max'     => $max,

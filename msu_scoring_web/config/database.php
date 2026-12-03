@@ -54,6 +54,29 @@ function safe_db_error(Exception $e, string $user_message = 'เกิดข้�
     exit;
 }
 
+// ── Auto-upgrade student_scores.score from INT to DECIMAL(6,2) for half-point support ──
+function ensure_decimal_score_column(PDO $pdo): void {
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+
+    if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['_score_decimal_checked'])) {
+        return;
+    }
+    try {
+        $colStmt = $pdo->query("SHOW COLUMNS FROM student_scores LIKE 'score'");
+        $col = $colStmt ? $colStmt->fetch() : false;
+        if ($col && isset($col['Type']) && stripos($col['Type'], 'int') === 0) {
+            $pdo->exec("ALTER TABLE student_scores MODIFY COLUMN score DECIMAL(6,2) NOT NULL");
+        }
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $_SESSION['_score_decimal_checked'] = true;
+        }
+    } catch (Exception $e) {
+        error_log("ensure_decimal_score_column notice: " . $e->getMessage());
+    }
+}
+
 // ── Helper สำหรับสร้างชุดข้อสอบตัวอย่างสำหรับ Demo / Guest Evaluator ─────────
 function seed_sample_exam_if_empty(PDO $pdo, int $userId): void {
     try {

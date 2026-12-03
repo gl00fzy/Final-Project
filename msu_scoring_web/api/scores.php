@@ -79,6 +79,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     try {
+        ensure_decimal_score_column($pdo);
         $checkStmt = $pdo->prepare("SELECT score_id FROM student_scores WHERE exam_id = ? AND student_id = ?");
         $checkStmt->execute([$exam_id, $student_id]);
         $existing = $checkStmt->fetch(PDO::FETCH_ASSOC);

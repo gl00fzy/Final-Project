@@ -56,7 +56,7 @@ foreach ($scores as $row) {
     fputcsv($output, [
         $row['student_id'],
         $row['exam_set'] ?? 'A',
-        $row['score'],
+        (float)$row['score'],
         $row['scanned_at'] ?? ''
     ]);
 }

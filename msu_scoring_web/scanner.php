@@ -652,9 +652,11 @@ $csrf_token = generate_csrf_token();
                 const examId = <?= $exam_id ?>;
                 const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
                 
+                const examSet = document.getElementById('examSetScanner')?.value || 'A';
                 const fd = new FormData();
                 fd.append('pdf', file);
                 fd.append('exam_id', examId);
+                fd.append('exam_set', examSet);
                 fd.append('csrf_token', csrfToken);
                 
                 const res = await fetch('api/scan_pdf.php', { method: 'POST', body: fd });

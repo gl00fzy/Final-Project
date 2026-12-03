@@ -71,8 +71,10 @@ if ($pdf_file['size'] > 50 * 1024 * 1024) {
     exit;
 }
 
-// Call Python /scan_pdf endpoint
-$python_url = (getenv('PYTHON_URL') ?: 'http://127.0.0.1:8000') . '/scan_pdf';
+// Call Python /scan_pdf endpoint (strip trailing /scan if PYTHON_URL includes it)
+$base_python_url = rtrim(env('PYTHON_URL', 'http://127.0.0.1:8000'), '/');
+$base_python_url = preg_replace('#/scan(_pdf)?$#i', '', $base_python_url);
+$python_url = $base_python_url . '/scan_pdf';
 $cfile = new CURLFile($pdf_file['tmp_name'], 'application/pdf', $pdf_file['name']);
 
 $curl = curl_init();
@@ -111,6 +113,7 @@ $answer_key   = json_decode($exam['answer_key'] ?? '{}', true);
 
 $upload_dir = __DIR__ . '/../uploads/exams/';
 if (!file_exists($upload_dir)) { mkdir($upload_dir, 0777, true); }
+ensure_decimal_score_column($pdo);
 
 $summary = [
     'total'    => count($page_results),

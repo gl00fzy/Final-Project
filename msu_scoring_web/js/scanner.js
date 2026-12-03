@@ -335,7 +335,7 @@ function processVideo() {
 
             if (isStable && !_cooldown) {
                 rootEl.classList.remove('error'); rootEl.classList.add('success');
-                statusIndicator.textContent = '📸 สแกนสำเร็จ!';
+                statusIndicator.textContent = '⏳ กำลังอ่านข้อมูลกระดาษคำตอบ...';
                 processSheet(corners, W, H, src);
                 resetStability();
             } else if (!_cooldown) {
@@ -376,8 +376,9 @@ function processSheet(corners, W, H, frameMat) {
         cv.cvtColor(warped, wGray, cv.COLOR_RGBA2GRAY);
         cv.threshold(wGray, wBin, 0, 255, cv.THRESH_BINARY_INV | cv.THRESH_OTSU);
 
-        let rawAnswers = readAllBubbles(wBin, outW, outH, warped);
-        let studentId  = readStudentId(wBin, outW, outH, warped) || '00000000000';
+        let rawAnswers   = readAllBubbles(wBin, outW, outH, warped);
+        let rawStudentId = readStudentId(wBin, outW, outH, warped);
+        let detectedSet  = readExamSet(wBin, outW, outH);
 
         debugCanvas.width = outW; debugCanvas.height = outH;
         debugCanvas.style.display = 'block';
@@ -391,14 +392,35 @@ function processSheet(corners, W, H, frameMat) {
 
         if (window.dbg) {
             let ansCount = Object.keys(rawAnswers).length;
-            dbg('Scan result: SID=' + studentId + ' answers=' + ansCount + '/50', ansCount > 0 ? 'ok' : 'warn');
+            dbg('Scan result: SID=' + rawStudentId + ' set=' + (detectedSet || '-') + ' answers=' + ansCount, ansCount > 0 ? 'ok' : 'warn');
         }
 
         if (!isSubmitting) {
             if (scanMode === 'key') {
+                if (Object.keys(rawAnswers).length === 0) {
+                    const rootEl = document.getElementById('root-container');
+                    if (rootEl) { rootEl.classList.remove('success'); rootEl.classList.add('error'); }
+                    statusIndicator.textContent = '⚠️ ไม่พบการระบายคำตอบในกระดาษเฉลย กรุณาเล็งใหม่...';
+                    statusIndicator.style.backgroundColor = 'rgba(245, 158, 11, 0.9)';
+                    _cooldown = true;
+                    setTimeout(() => { _cooldown = false; }, 1200);
+                    return;
+                }
                 submitKey(JSON.stringify(rawAnswers), base64Image);
             } else {
-                submitScore(studentId, Object.keys(rawAnswers).length, JSON.stringify(rawAnswers), base64Image);
+                if (!rawStudentId || rawStudentId.includes('?') || rawStudentId.length < 11) {
+                    const rootEl = document.getElementById('root-container');
+                    if (rootEl) { rootEl.classList.remove('success'); rootEl.classList.add('error'); }
+                    const isBlankSid = !rawStudentId || /^\?+$/.test(rawStudentId);
+                    statusIndicator.textContent = isBlankSid
+                        ? '⚠️ ยังไม่ได้ระบายรหัสนิสิต 11 หลัก'
+                        : `⚠️ อ่านรหัสนิสิตไม่ครบ (${rawStudentId}) กรุณาถือกล้องนิ่งๆ...`;
+                    statusIndicator.style.backgroundColor = 'rgba(245, 158, 11, 0.9)';
+                    _cooldown = true;
+                    setTimeout(() => { _cooldown = false; }, 1200);
+                    return;
+                }
+                submitScore(rawStudentId, Object.keys(rawAnswers).length, JSON.stringify(rawAnswers), base64Image, detectedSet);
             }
         }
     } finally {
@@ -629,7 +651,49 @@ function readStudentId(binMat, W, H, warpedMat) {
             studentId += '?';
         }
     }
-    return studentId.includes('?') ? null : studentId;
+    return studentId;
+}
+
+function readExamSet(binMat, W, H) {
+    const digits = 11;
+    const key_x_mm = _sid_base_x_id + digits * _BUB_DX_MM + 8.0;
+    const key_bub_x_mm = key_x_mm + 3.0;
+    const key_start_y_mm = _sid_y_start_id + 3.0;
+    const key_dy_mm = 7.0;
+    const options = ['A', 'B', 'C', 'D'];
+    const r_px = Math.round(_BUB_PX);
+
+    let fills = [];
+    for (let ki = 0; ki < options.length; ki++) {
+        let ky_mm = key_start_y_mm + ki * key_dy_mm;
+        let bx_px = Math.round(mm2px(key_bub_x_mm, 'x'));
+        let by_px = Math.round(mm2px(ky_mm, 'y'));
+
+        let snapped = snapToCircle(binMat, bx_px, by_px, r_px);
+        let sx = Math.round(snapped.x), sy = Math.round(snapped.y);
+
+        let x1 = Math.max(0, sx - r_px), y1 = Math.max(0, sy - r_px);
+        let x2 = Math.min(W - 1, sx + r_px), y2 = Math.min(H - 1, sy + r_px);
+        if (x2 <= x1 || y2 <= y1) { fills.push(0); continue; }
+        let roi = binMat.roi(new cv.Rect(x1, y1, x2 - x1, y2 - y1));
+        let frac = cv.countNonZero(roi) / (roi.rows * roi.cols);
+        roi.delete();
+        fills.push(frac);
+    }
+
+    let bestIdx = 0, bestFill = fills[0];
+    for (let i = 1; i < fills.length; i++) {
+        if (fills[i] > bestFill) { bestFill = fills[i]; bestIdx = i; }
+    }
+    let secondBest = 0;
+    for (let i = 0; i < fills.length; i++) {
+        if (i !== bestIdx && fills[i] > secondBest) secondBest = fills[i];
+    }
+
+    if (bestFill >= FILL_FRAC && (secondBest < 0.01 || bestFill / secondBest >= 1.6)) {
+        return options[bestIdx];
+    }
+    return '';
 }
 
 // ── Debug overlay: draw red dots on warped image where bubbles are sampled ──
@@ -771,7 +835,7 @@ async function submitKey(rawAnswers, imageBase64) {
     }, 3000);
 }
 
-async function submitScore(studentId, score, rawAnswers, imageBase64) {
+async function submitScore(studentId, score, rawAnswers, imageBase64, detectedSet = '') {
     const isManual = (rawAnswers === null || rawAnswers === undefined || rawAnswers === '');
     rawAnswers  = isManual ? '' : rawAnswers;
     imageBase64 = imageBase64 || '';
@@ -794,7 +858,7 @@ async function submitScore(studentId, score, rawAnswers, imageBase64) {
     }
     isSubmitting = true; _cooldown = true;
     statusIndicator.textContent = 'กำลังบันทึกคะแนน...';
-    let examSet = document.getElementById('examSetScanner')?.value || 'A';
+    let examSet = detectedSet || document.getElementById('examSetScanner')?.value || 'A';
     const fd = new FormData();
     fd.append('exam_id', examId); fd.append('student_id', studentId); fd.append('score', score);
     fd.append('exam_set', examSet); fd.append('raw_answers', rawAnswers); fd.append('image', imageBase64);

@@ -34,7 +34,7 @@ function renderStudentTable(students) {
             <td class="py-3 px-2.5 sm:px-6 font-bold text-slate-900 font-mono text-xs sm:text-sm whitespace-nowrap">${escapeHtml(s.student_id)}</td>
             <td class="py-3 px-2.5 sm:px-6 text-center"><span class="inline-flex items-center justify-center bg-slate-100 text-slate-700 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full text-xs font-bold border border-slate-200 whitespace-nowrap">ชุด ${escapeHtml(s.exam_set || 'A')}</span></td>
             <td class="py-3 px-2.5 sm:px-6 font-sans"><span class="text-lg sm:text-xl font-extrabold text-amber-600 font-mono">${s.score}</span></td>
-            <td class="py-3 px-2.5 sm:px-6 text-xs text-slate-500 whitespace-nowrap">${s.scanned_at ? new Date(s.scanned_at).toLocaleString('th-TH') : '-'}</td>
+            <td class="py-3 px-2.5 sm:px-6 text-xs text-slate-500 whitespace-nowrap">${s.scanned_at ? new Date(String(s.scanned_at).replace(' ', 'T')).toLocaleString('th-TH') : '-'}</td>
             <td class="py-3 px-2.5 sm:px-6 text-center">
                 ${normPath
                     ? `<button type="button" class="bg-white border border-slate-300 hover:bg-slate-50 hover:border-yellow-400 text-slate-700 text-xs font-bold py-1.5 px-2.5 sm:px-3.5 rounded-xl shadow-2xs transition-all view-img-btn active:scale-95 flex items-center justify-center gap-1 mx-auto whitespace-nowrap" data-img="${escapeHtml(normPath)}">
@@ -190,12 +190,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (item.quality_flag === 'hard') hardCount++;
 
                 const correctAns = item.correct_ans;
+                const correctOpts = Array.isArray(item.correct_options)
+                    ? item.correct_options
+                    : (correctAns && item.quality_flag !== 'bonus' ? String(correctAns).split('+').map(s => s.trim()) : []);
 
                 function optionCell(opt) {
                     const d        = item.distribution_pct ? item.distribution_pct[opt] : { count: item.distribution[opt], pct: 0 };
                     const count    = d.count;
                     const pct      = d.pct ?? 0;
-                    const isCorrect = correctAns && correctAns.includes(opt);
+                    const isCorrect = item.quality_flag !== 'bonus' && correctOpts.includes(opt);
 
                     const barColor  = isCorrect ? '#10B981' : '#CBD5E1';
                     const textColor = isCorrect ? 'text-emerald-700 font-extrabold' : 'text-slate-600 font-medium';
